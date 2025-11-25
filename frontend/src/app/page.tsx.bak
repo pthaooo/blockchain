@@ -1,0 +1,200 @@
+"use client";
+import { useState, useEffect } from "react";
+import { ethers } from "ethers";
+import Link from "next/link";
+import SupplyChainABI from "./contract.json"; // Đảm bảo bạn đã copy file JSON ABI ra đây
+
+const CONTRACT_ADDRESS = SupplyChainABI.address;
+
+export default function Home() {
+  const [account, setAccount] = useState<string | null>(null);
+  const [contract, setContract] = useState<any>(null);
+  
+  // Data State
+  const [products, setProducts] = useState<any[]>([]);
+  const [filteredProducts, setFilteredProducts] = useState<any[]>([]);
+  const [categories, setCategories] = useState<string[]>([]);
+
+  // Filter & Sort State
+  const [selectedCat, setSelectedCat] = useState("All");
+  const [sortOption, setSortOption] = useState("newest");
+
+  // Form Mint
+  const [form, setForm] = useState({ name: "", cat: "Electronics", desc: "", loc: "Vietnam", price: "", image: "" });
+  const [loading, setLoading] = useState(false);
+
+  useEffect(() => {
+    if (window.ethereum) {
+      window.ethereum.on("accountsChanged", (accs: string[]) => setAccount(accs[0]));
+      connectWallet();
+    }
+  }, []);
+
+  // Khi filter/sort thay đổi thì chạy lại logic lọc
+  useEffect(() => {
+    applyFilterSort(products);
+  }, [selectedCat, sortOption, products]);
+
+  const connectWallet = async () => {
+    if (!window.ethereum) return;
+    const provider = new ethers.BrowserProvider(window.ethereum);
+    const signer = await provider.getSigner();
+    const c = new ethers.Contract(CONTRACT_ADDRESS, SupplyChainABI.abi, signer);
+
+    setAccount(await signer.getAddress());
+    setContract(c);
+    loadData(c);
+  };
+
+  const loadData = async (c: any) => {
+    try {
+        // 1. Lấy Categories
+        const cats = await c.getCategories();
+        setCategories(["All", ...cats]);
+
+        // 2. Lấy Products
+        const count = await c.productCount();
+        const items = [];
+        for (let i = 1; i <= Number(count); i++) {
+            const p = await c.products(i);
+            // Chỉ lấy sản phẩm hợp lệ VÀ Đang bán (isForSale = true)
+            if (p.id > 0 && p.isForSale) {
+                items.push(p);
+            }
+        }
+        setProducts(items);
+    } catch (err) { console.error(err); }
+  };
+
+  const applyFilterSort = (items: any[]) => {
+      let result = [...items];
+
+      // Filter
+      if (selectedCat !== "All") {
+          result = result.filter(p => p.category === selectedCat);
+      }
+
+      // Sort
+      if (sortOption === "newest") result.sort((a, b) => Number(b.id) - Number(a.id));
+      if (sortOption === "oldest") result.sort((a, b) => Number(a.id) - Number(b.id));
+      if (sortOption === "price_asc") result.sort((a, b) => Number(a.price) - Number(b.price));
+      if (sortOption === "price_desc") result.sort((a, b) => Number(b.price) - Number(a.price));
+
+      setFilteredProducts(result);
+  };
+
+  const handleCreate = async () => {
+    if (!contract) return;
+    setLoading(true);
+    try {
+      const tx = await contract.createProduct(
+          form.name,
+          form.cat,
+          form.desc,
+          form.loc,
+          form.image,
+          ethers.parseEther(form.price)
+      );
+      await tx.wait();
+      alert("Đã đăng bán thành công!");
+      setForm({ name: "", cat: "Electronics", desc: "", loc: "Vietnam", price: "", image: "" });
+      loadData(contract);
+    } catch (e: any) { alert("Lỗi: " + (e.reason || e.message)); }
+    setLoading(false);
+  };
+
+  const handleBuy = async (id: number, priceVal: bigint) => {
+    if (!contract) return;
+    try {
+      const tx = await contract.purchaseProduct(id, { value: priceVal });
+      await tx.wait();
+      alert("Mua thành công! Kiểm tra trong 'Tài sản của tôi'.");
+      loadData(contract); // Reload lại sàn
+    } catch (e: any) { alert("Lỗi mua hàng"); }
+  };
+
+  return (
+    <div className="min-h-screen bg-gray-50 font-sans pb-20">
+      {/* HEADER */}
+      <nav className="bg-white shadow px-6 py-4 flex justify-between items-center sticky top-0 z-50">
+        <h1 className="text-xl font-bold text-blue-600">Blockchain Market</h1>
+        <div className="flex gap-4 items-center">
+            <Link href="/my-assets" className="text-sm font-bold text-gray-500 hover:text-blue-600">Kho của tôi</Link>
+	    <Link href="/verify" className="text-sm font-bold text-gray-500 hover:text-blue-600">Tra cứu</Link>
+            <button onClick={connectWallet} className="bg-black text-white px-4 py-2 rounded-full text-sm font-bold hover:bg-gray-800">
+                {account ? `Ví: ${account.slice(0,6)}...` : "Kết nối Ví"}
+            </button>
+        </div>
+      </nav>
+
+      <main className="max-w-6xl mx-auto p-6">
+        
+        {/* FORM MINT */}
+        {account && (
+            <div className="bg-white p-6 rounded-2xl shadow-sm border border-gray-100 mb-8">
+                <h3 className="font-bold text-lg mb-4">Đăng Bán Sản Phẩm Mới</h3>
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                    <input className="border p-2 rounded" placeholder="Tên SP" value={form.name} onChange={e=>setForm({...form, name: e.target.value})}/>
+                    <select className="border p-2 rounded" value={form.cat} onChange={e=>setForm({...form, cat: e.target.value})}>
+                        {categories.filter(c=>c!=="All").map(c => <option key={c} value={c}>{c}</option>)}
+                    </select>
+                    <input className="border p-2 rounded" placeholder="Link Ảnh URL" value={form.image} onChange={e=>setForm({...form, image: e.target.value})}/>
+                    <input className="border p-2 rounded" placeholder="Giá (ETH)" type="number" value={form.price} onChange={e=>setForm({...form, price: e.target.value})}/>
+                    <input className="border p-2 rounded col-span-2" placeholder="Mô tả chi tiết" value={form.desc} onChange={e=>setForm({...form, desc: e.target.value})}/>
+                    <button onClick={handleCreate} disabled={loading} className="col-span-2 bg-blue-600 text-white py-2 rounded font-bold hover:bg-blue-700">
+                        {loading ? "Đang xử lý..." : "Đăng Bán Ngay"}
+                    </button>
+                </div>
+            </div>
+        )}
+
+        {/* FILTER & SORT BAR */}
+        <div className="flex flex-wrap gap-4 mb-6 bg-white p-4 rounded-xl shadow-sm items-center">
+            <div className="flex items-center gap-2">
+                <label className="text-sm font-bold text-gray-500">Danh mục:</label>
+                <select className="border p-2 rounded" value={selectedCat} onChange={e => setSelectedCat(e.target.value)}>
+                    {categories.map(c => <option key={c} value={c}>{c}</option>)}
+                </select>
+            </div>
+            <div className="flex items-center gap-2">
+                <label className="text-sm font-bold text-gray-500">Sắp xếp:</label>
+                <select className="border p-2 rounded" value={sortOption} onChange={e => setSortOption(e.target.value)}>
+                    <option value="newest">Mới nhất</option>
+                    <option value="oldest">Cũ nhất</option>
+                    <option value="price_asc">Giá tăng dần</option>
+                    <option value="price_desc">Giá giảm dần</option>
+                </select>
+            </div>
+            <div className="ml-auto text-gray-500 text-sm">Hiển thị {filteredProducts.length} sản phẩm</div>
+        </div>
+
+        {/* PRODUCT GRID */}
+        <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
+            {filteredProducts.map((p: any) => (
+                <div key={p.id} className="bg-white rounded-2xl border hover:shadow-lg transition overflow-hidden">
+                    <div className="h-48 bg-gray-100">
+                        <img src={p.imageURL || "https://via.placeholder.com/300"} alt={p.name} className="w-full h-full object-cover"/>
+                    </div>
+                    <div className="p-4">
+                        <div className="flex justify-between items-start">
+                            <h3 className="font-bold text-lg truncate">{p.name}</h3>
+                            <span className="text-xs bg-gray-200 px-2 py-1 rounded text-gray-600">{p.category}</span>
+                        </div>
+                        <p className="text-sm text-gray-500 mt-1 line-clamp-2">{p.description}</p>
+                        <div className="flex justify-between items-center mt-4">
+                            <span className="text-blue-600 font-bold text-lg">Ξ {ethers.formatEther(p.price)}</span>
+                            {account?.toLowerCase() !== p.currentOwner.toLowerCase() ? (
+                                <button onClick={() => handleBuy(p.id, p.price)} className="bg-black text-white px-4 py-2 rounded-lg text-sm font-bold hover:bg-gray-800">Mua</button>
+                            ) : (
+                                <span className="text-xs text-gray-400 font-bold">Của bạn</span>
+                            )}
+                        </div>
+                    </div>
+                </div>
+            ))}
+            {filteredProducts.length === 0 && <p className="col-span-3 text-center text-gray-500 py-10">Chưa có sản phẩm nào.</p>}
+        </div>
+      </main>
+    </div>
+  );
+}

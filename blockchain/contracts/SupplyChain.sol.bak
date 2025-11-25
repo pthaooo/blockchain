@@ -1,0 +1,122 @@
+// SPDX-License-Identifier: MIT
+pragma solidity ^0.8.20;
+
+// Import chuẩn NFT từ OpenZeppelin
+import "@openzeppelin/contracts/token/ERC721/extensions/ERC721URIStorage.sol";
+import "@openzeppelin/contracts/access/Ownable.sol";
+
+contract SupplyChain is ERC721URIStorage, Ownable {
+    uint256 public productCount;
+
+    enum Status { Manufactured, Shipped, InTransit, Delivered, Received }
+
+    struct Product {
+        uint256 id;
+        string name;
+        string description;
+        string imageURL;      // <--- MỚI: Link ảnh sản phẩm
+        uint256 price;
+        address payable currentOwner;
+        address manufacturer;
+        Status status;
+        bool isForSale;
+        uint256 timestamp;
+        string location;
+    }
+
+    struct StatusHistory {
+        Status status;
+        uint256 timestamp;
+        address updatedBy;
+        string location;
+        string notes;
+    }
+
+    mapping(uint256 => Product) public products;
+    mapping(uint256 => StatusHistory[]) public productHistory;
+    
+    // Event
+    event ProductCreated(uint256 indexed id, string name, uint256 price, address owner);
+    event ProductPurchased(uint256 indexed id, address buyer, uint256 price);
+    event StatusUpdated(uint256 indexed id, Status status, string location);
+
+    // Khởi tạo NFT Collection tên là "SupplyChainNFT", ký hiệu "SCN"
+    constructor() ERC721("SupplyChainNFT", "SCN") Ownable(msg.sender) {}
+
+    // TẠO SẢN PHẨM = MINT NFT
+    function createProduct(
+        string memory _name, 
+        string memory _desc, 
+        string memory _loc, 
+        string memory _imageURL, // <--- Nhận link ảnh
+        uint256 _price
+    ) external onlyOwner {
+        productCount++;
+        uint256 newItemId = productCount;
+
+        // 1. Đúc NFT cho người tạo (Admin)
+        _safeMint(msg.sender, newItemId);
+        
+        // 2. Gán Metadata (Link ảnh) cho NFT này
+        _setTokenURI(newItemId, _imageURL);
+
+        // 3. Lưu thông tin chi tiết vào Struct như cũ
+        products[newItemId] = Product({
+            id: newItemId,
+            name: _name,
+            description: _desc,
+            imageURL: _imageURL,
+            price: _price,
+            currentOwner: payable(msg.sender),
+            manufacturer: msg.sender,
+            status: Status.Manufactured,
+            isForSale: true,
+            timestamp: block.timestamp,
+            location: _loc
+        });
+
+        productHistory[newItemId].push(StatusHistory(Status.Manufactured, block.timestamp, msg.sender, _loc, "NFT Minted"));
+        emit ProductCreated(newItemId, _name, _price, msg.sender);
+    }
+
+    // MUA NFT
+    function purchaseProduct(uint256 _id) external payable {
+        Product storage p = products[_id];
+        
+        // Kiểm tra quyền sở hữu theo chuẩn NFT (ownerOf)
+        address seller = ownerOf(_id); 
+        
+        require(p.id > 0 && p.id <= productCount, "Invalid ID");
+        require(p.isForSale, "Not for sale");
+        require(msg.value >= p.price, "Not enough ETH");
+        require(msg.sender != seller, "Seller cannot buy");
+
+        // 1. Chuyển tiền cho người bán
+        payable(seller).transfer(msg.value);
+
+        // 2. Chuyển NFT sang người mua (Hàm chuẩn của ERC721)
+        _transfer(seller, msg.sender, _id);
+
+        // 3. Cập nhật dữ liệu Struct
+        p.currentOwner = payable(msg.sender);
+        p.isForSale = false; // Mua xong tạm ngừng bán
+
+        productHistory[_id].push(StatusHistory(Status.Received, block.timestamp, msg.sender, "Market", "NFT Purchased"));
+        emit ProductPurchased(_id, msg.sender, p.price);
+    }
+
+    // CẬP NHẬT TRẠNG THÁI
+    function updateStatus(uint256 _id, Status _status, string memory _loc, string memory _notes) external {
+        // Chỉ chủ sở hữu NFT (hiện tại) hoặc Admin mới được update
+        require(ownerOf(_id) == msg.sender || owner() == msg.sender, "Not authorized");
+        
+        products[_id].status = _status;
+        products[_id].location = _loc;
+        productHistory[_id].push(StatusHistory(_status, block.timestamp, msg.sender, _loc, _notes));
+        emit StatusUpdated(_id, _status, _loc);
+    }
+
+    // Hàm phụ trợ cho Frontend
+    function getProduct(uint256 _id) external view returns (Product memory) { return products[_id]; }
+    function getProductHistory(uint256 _id) external view returns (StatusHistory[] memory) { return productHistory[_id]; }
+}
