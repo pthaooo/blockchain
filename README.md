@@ -135,4 +135,4 @@ Chỉ xuất hiện khi quy trình hoàn tất:
 
 ---
 
-## 🧑‍💻 Project Developed by Vanessa – 2025
+## by Vanessa – 2025
